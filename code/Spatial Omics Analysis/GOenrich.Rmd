@@ -1,0 +1,158 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+```{r}
+#if (!requireNamespace("BiocManager", quietly = TRUE))
+#install.packages("BiocManager")
+#BiocManager::install(c("rtracklayer","biomaRt","GenomicFeatures","txdbmaker","org.Dr.eg.db","DOSE","MAST","clusterProfiler"))
+library(Seurat)
+library(dplyr)
+library(patchwork)
+library(harmony)
+library(ggplot2)
+library(rtracklayer)
+library(biomaRt)
+library(GenomicFeatures)
+library(txdbmaker)
+library(DGEobj.utils)
+library(MAST)
+library(AnnotationDbi)
+library(org.Dr.eg.db)#斑马鱼基因注释包
+library(clusterProfiler)#富集包
+library(tidyverse)
+library(DOSE)##分数字符串变小数
+library(stringr)
+library("readxl")
+
+# -------------------------------------------------------->>>>>>>>>>
+# GO富集函数
+#使用r注释包,基因id转换，kegg和go富集用的ID类型是ENTREZID
+#GO富集
+##CC表示细胞组分，MF表示分子功能，BP表示生物学过程，ALL表示同时富集三种
+go_enrich <- function(cluster_genes,groupname,out_info_num,is_outfire) {
+  ego_ALL <- enrichGO(gene = cluster_genes,#我们上面定义了
+                      OrgDb=org.Dr.eg.db,
+                      keyType = "SYMBOL",
+                      ont = "ALL",#富集的GO类型
+                      pAdjustMethod = "BH",#这个不用管，一般都用的BH
+                      minGSSize = 1,
+                      pvalueCutoff = 0.05,#P值可以取0.05
+                      qvalueCutoff = 0.05,
+                      readable = TRUE)
+  ego <- as.data.frame(ego_ALL)
+  ego$Description <- factor(ego$Description)
+  ego$GeneRatio <- parse_ratio(ego$GeneRatio)
+  ego$BgRatio <- parse_ratio(ego$BgRatio)
+  ego_plot <- ego[order(ego$GeneRatio),]
+  leve_des <- unique(ego_plot$Description)
+  ego_plot$Description <- factor(ego_plot$Description,levels = leve_des)
+  #ego_plot$ONTOLOGY<- ifelse(ego_plot$ONTOLOGY == "BP", "biological process",
+   #                          ifelse(ego_plot$ONTOLOGY == "CC", "cellular component","molecular function")) 
+  #显示部分通路
+  #out_info_num <- 30 #最大显示条目数
+  ego_plot <- ego_plot[order(ego_plot$qvalue,decreasing = F),]
+  ego_plot <- ego_plot %>% drop_na()
+  
+  print(ego_plot)
+  ego_plot_part <- ego_plot[1:out_info_num,]
+  
+  text_size=10
+  p<-ggplot(ego_plot_part)+
+    geom_point(aes(GeneRatio,Description,
+                   color = pvalue,
+                   size = Count))+
+    labs(x="GeneRatio",y="GO description") + 
+    scale_color_gradientn(colours = c('blue','red','black'),name="pvalue")+
+    theme_bw()+
+    theme(text = element_text(size = text_size))+ #30,10
+    facet_grid("ONTOLOGY",scales = "free_y",space = "free_y")
+  print(p + scale_y_discrete(labels=function(x) str_wrap(x, width=50)))
+  
+  if(is_outfire==TRUE){
+    text_size=30
+    #deparse(substitute())取对象的名字
+    p<-ggplot(ego_plot_part)+
+      geom_point(aes(GeneRatio,Description,
+                     color = pvalue,
+                     size = Count))+
+      labs(x="GeneRatio",y="GO description") + 
+      scale_color_gradientn(colours = c('blue','red','black'),name="pvalue")+
+      theme_bw()+
+      theme(text = element_text(size = text_size))+ #30,10
+      facet_grid("ONTOLOGY",scales = "free_y",space = "free_y")
+    p + scale_y_discrete(labels=function(x) str_wrap(x, width=50))
+    ggsave(str_c(out_dir,'/',groupname,"_DEG_GO_point.png"),
+         width = 16,height =20)
+    #write.csv(ego_plot,file = paste0(out_dir,'/',groupname,'_ego.csv'))
+    write.csv(ego_plot_part,file = paste0(out_dir,'/',groupname,'_ego_part.csv'))
+  }
+  return(ego_plot)
+}
+```
+
+
+
+
+```{r}
+out_dir<-paste0("D:/1.WORK/weMERFISH/result")
+# 检查路径是否存在
+if (!file.exists(out_dir)) {
+  dir.create(out_dir)}
+paste0("out_dir=",out_dir)
+
+setwd("D:/1.WORK/weMERFISH/result_V1/")
+genes="imputed"
+
+Imputed_Symbol <- read.table(paste0("./PSMvsTailbud_",genes,"_DEG.csv"), header = T,sep = ",", stringsAsFactors = F,row.names = 1)
+head(Imputed_Symbol,5)
+```
+
+```{r}
+is_outfire=TRUE
+
+Imputed_Symbol %>%
+  dplyr::filter(logfoldchanges>1) %>%
+  dplyr::filter(pvals_adj<1e-30) %>%
+  ungroup() -> imputed_up_genes
+length(rownames(imputed_up_genes))
+cluster.ego<-go_enrich(rownames(imputed_up_genes),paste0("PSMup_",genes,"_variamarkers"),30,is_outfire)
+
+Imputed_Symbol %>%
+  dplyr::filter(logfoldchanges<(-1)) %>%
+  dplyr::filter(pvals_adj<1e-30) %>%
+  ungroup() -> imputed_down_genes
+length(rownames(imputed_down_genes))
+cluster.ego<-go_enrich(rownames(imputed_down_genes),paste0("PSMdown_",genes,"_variamarkers"),30,is_outfire)
+```
+
+
+```{r}
+genes="spatial"
+
+Spatial_Symbol <- read.table(paste0("./PSMvsTailbud_",genes,"_DEG.csv"), header = T,sep = ",", stringsAsFactors = F,row.names = 1)
+head(Spatial_Symbol,5)
+```
+
+
+```{r}
+is_outfire=TRUE
+
+Spatial_Symbol %>%
+  dplyr::filter(logfoldchanges>1) %>%
+  dplyr::filter(pvals_adj<1e-30) %>%
+  ungroup() -> spatial_up_genes
+length(rownames(spatial_up_genes))
+
+cluster.ego<-go_enrich(rownames(spatial_up_genes),paste0("PSMup_",genes,"_variamarkers"),30,is_outfire)
+
+Spatial_Symbol %>%
+  dplyr::filter(logfoldchanges<(-1)) %>%
+  dplyr::filter(pvals_adj<1e-30) %>%
+  ungroup() -> spatial_down_genes
+length(rownames(spatial_down_genes))
+
+cluster.ego<-go_enrich(rownames(spatial_down_genes),paste0("PSMdown_",genes,"_variamarkers"),30,is_outfire)
+```
+
